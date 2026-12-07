@@ -6417,7 +6417,7 @@ do
 	HackerBackdrops = HackerBackdrops or {}
 	task.spawn(function()
 		while true do
-			task.wait(0.18)
+			task.wait(0.06) -- faster refresh so the Hacker backdrop text visibly scrolls/changes instead of sitting static
 			if cfg.theme == "Hacker" then
 				for lbl, regen in pairs(HackerBackdrops) do
 					if lbl and lbl.Parent then pcall(regen) else HackerBackdrops[lbl] = nil end
@@ -6443,7 +6443,7 @@ do
 		do -- Hacker theme: subtle green code-style text behind everything else, inside the card only
 			local hackerBG = mk("TextLabel", {
 				Size = UDim2.new(1, 0, 1, 40), Position = UDim2.fromOffset(0, -20), BackgroundTransparency = 1,
-				Font = Enum.Font.Code, TextSize = 12, TextColor3 = Color3.fromRGB(60, 240, 120), TextTransparency = 0.86,
+				Font = Enum.Font.Code, TextSize = 12, TextColor3 = Color3.fromRGB(70, 255, 130), TextTransparency = 0.62,
 				TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
 				ZIndex = 0, Visible = false, RichText = false,
 			}, w)
@@ -6566,53 +6566,6 @@ end
 -- 15. WINDOW SHELL (fullscreen glass overlay)
 -- ============================================================================
 local backdrop = mk("Frame", { Name = "Backdrop", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, ZIndex = 1 }, gui)
-
--- Hacker theme: full-hub matrix rain behind every tab/card, not just a per-card
--- texture. Solid black base + fast-falling glyph columns, visible and moving,
--- not the faint per-card static noise. Only mounted / ticking while the theme
--- is actually Hacker, so it costs nothing on any other theme.
-local hackerMatrix = mk("Frame", { Name = "HackerMatrix", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, Visible = false, ZIndex = 1 }, gui)
-do
-	local COLS, GLYPHS = 26, "01ABCDEF<>/{}$#*+=-"
-	local cols = {}
-	local function randGlyphBlock(n)
-		local t = {}
-		for i = 1, n do local idx = math.random(1, #GLYPHS) t[i] = GLYPHS:sub(idx, idx) end
-		return table.concat(t, "\n")
-	end
-	for i = 1, COLS do
-		local x = (i - 1) / COLS
-		local lbl = mk("TextLabel", {
-			Size = UDim2.new(1 / COLS, 2, 2.4, 0), Position = UDim2.new(x, 0, -1.4 + (i % 7) * 0.2, 0),
-			BackgroundTransparency = 1, Font = Enum.Font.Code, TextSize = 15,
-			TextColor3 = (i % 5 == 0) and Color3.fromRGB(200, 255, 210) or Color3.fromRGB(45, 230, 95),
-			TextTransparency = 0.25, TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Top,
-			TextWrapped = true, RichText = false, ZIndex = 1,
-		}, hackerMatrix)
-		lbl.Text = randGlyphBlock(80)
-		cols[i] = { lbl = lbl, speed = 0.35 + math.random() * 0.45, flip = math.random() }
-	end
-	local matrixConn
-	local function matrixStart()
-		if matrixConn then return end
-		matrixConn = RunService.Heartbeat:Connect(function(dt)
-			for _, c in ipairs(cols) do
-				local p = c.lbl.Position
-				local newY = p.Y.Scale + dt * c.speed
-				if newY > 1.4 then newY = -1.4 c.lbl.Text = randGlyphBlock(80) end -- re-roll glyphs each loop: that's the "live code" flicker
-				c.lbl.Position = UDim2.new(p.X.Scale, p.X.Offset, newY, p.Y.Offset)
-				c.flip = c.flip + dt
-				if c.flip > 1.2 then c.flip = 0 c.lbl.Text = randGlyphBlock(80) end -- also re-roll mid-fall so columns feel alive, not just looping
-			end
-		end)
-	end
-	local function matrixStop() if matrixConn then matrixConn:Disconnect() matrixConn = nil end end
-	onTheme(function()
-		local on = cfg.theme == "Hacker"
-		hackerMatrix.Visible = on
-		if on then matrixStart() else matrixStop() end
-	end, hackerMatrix)
-end
 
 -- winHolder fills the screen; its UIScale is compensated by the size so layout works in "virtual pixels"
 local winHolder = mk("Frame", {
