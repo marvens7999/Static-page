@@ -594,7 +594,7 @@ local THEMES = {
 	Ocean    = { bg = rgb(6, 14, 22), card = rgb(12, 28, 42), stroke = rgb(30, 66, 92), text = rgb(232, 246, 252), muted = rgb(158, 194, 214), accent = rgb(40, 190, 230), accent2 = rgb(60, 120, 240), ok = rgb(90, 220, 170), warn = rgb(255, 205, 90), err = rgb(255, 110, 120) },
 	Violet   = { bg = rgb(14, 8, 22), card = rgb(28, 18, 44), stroke = rgb(70, 48, 108), text = rgb(244, 236, 254), muted = rgb(192, 172, 224), accent = rgb(166, 98, 255), accent2 = rgb(236, 100, 220), ok = rgb(90, 220, 150), warn = rgb(255, 205, 90), err = rgb(255, 110, 130) },
 	Emerald  = { bg = rgb(6, 16, 12), card = rgb(12, 30, 24), stroke = rgb(30, 72, 56), text = rgb(232, 252, 242), muted = rgb(156, 206, 184), accent = rgb(40, 210, 130), accent2 = rgb(120, 230, 90), ok = rgb(110, 240, 160), warn = rgb(255, 205, 90), err = rgb(255, 110, 120) },
-	Hacker   = { bg = rgb(4, 7, 5), card = rgb(8, 14, 10), stroke = rgb(26, 70, 40), text = rgb(180, 255, 190), muted = rgb(90, 160, 105), accent = rgb(60, 240, 120), accent2 = rgb(30, 200, 150), ok = rgb(90, 255, 140), warn = rgb(230, 220, 90), err = rgb(255, 90, 90) },
+	Hacker   = { bg = rgb(0, 0, 0), card = rgb(4, 9, 5), stroke = rgb(40, 110, 60), text = rgb(140, 255, 160), muted = rgb(80, 190, 110), accent = rgb(60, 255, 110), accent2 = rgb(20, 230, 160), ok = rgb(90, 255, 140), warn = rgb(240, 230, 90), err = rgb(255, 90, 90) },
 }
 local THEME_ORDER = { "Midnight", "Crimson", "Ocean", "Violet", "Emerald", "Hacker" }
 
@@ -2652,6 +2652,9 @@ local lfActive, lfTarget = false, nil
 local lfState = "free"
 local lfSavedCF, lfLastChar, lfLastTPos
 local lfCalm, lfOffI, lfPatI, lfPatT, lfFlings = 0, 1, 1, 0, 0
+local lfHitClock = 0 -- when the current "hitting" phase started; a hard age cap below
+-- stops the long-held flinging glitch (drift piling up in the CFrame/velocity spam
+-- the longer a single hit-phase runs) by forcing a clean release + re-engage.
 local function lfGetParts(plr)
 	local c = plr and plr.Character
 	if not c then return nil end
@@ -2701,6 +2704,7 @@ local function lfEngage()
 	if myHRP then lfSavedCF = myHRP.CFrame end
 	lfSetNoclip(myChar, true)
 	lfState, lfCalm, lfPatT, lfLastTPos = "hitting", 0, 0, nil
+	lfHitClock = os.clock()
 	local _, tHum = lfGetParts(lfTarget)
 	lfSetCam(tHum)
 	notify("Success", "LoopFling: flinging " .. lfTarget.DisplayName, 3)
@@ -2763,6 +2767,10 @@ X.start_loopfling = function(plr)
 			return
 		end
 		if not tHRP or not tHum then lfRelease("waiting for respawn") return end
+		if os.clock() - lfHitClock > 14 then -- hard age cap: re-sync instead of letting drift glitch pile up
+			lfRelease("resyncing")
+			return
+		end
 		if tHum.Health <= 0 then lfFlings += 1 lfRelease("target down") return end
 		local tp, spd = tHRP.Position, tHRP.AssemblyLinearVelocity.Magnitude
 		if lfBadVec(tp) or lfIsBad(spd) then lfFlings += 1 lfRelease("target launched") return end
@@ -6559,6 +6567,53 @@ end
 -- ============================================================================
 local backdrop = mk("Frame", { Name = "Backdrop", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, ZIndex = 1 }, gui)
 
+-- Hacker theme: full-hub matrix rain behind every tab/card, not just a per-card
+-- texture. Solid black base + fast-falling glyph columns, visible and moving,
+-- not the faint per-card static noise. Only mounted / ticking while the theme
+-- is actually Hacker, so it costs nothing on any other theme.
+local hackerMatrix = mk("Frame", { Name = "HackerMatrix", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, Visible = false, ZIndex = 1 }, gui)
+do
+	local COLS, GLYPHS = 26, "01ABCDEF<>/{}$#*+=-"
+	local cols = {}
+	local function randGlyphBlock(n)
+		local t = {}
+		for i = 1, n do local idx = math.random(1, #GLYPHS) t[i] = GLYPHS:sub(idx, idx) end
+		return table.concat(t, "\n")
+	end
+	for i = 1, COLS do
+		local x = (i - 1) / COLS
+		local lbl = mk("TextLabel", {
+			Size = UDim2.new(1 / COLS, 2, 2.4, 0), Position = UDim2.new(x, 0, -1.4 + (i % 7) * 0.2, 0),
+			BackgroundTransparency = 1, Font = Enum.Font.Code, TextSize = 15,
+			TextColor3 = (i % 5 == 0) and Color3.fromRGB(200, 255, 210) or Color3.fromRGB(45, 230, 95),
+			TextTransparency = 0.25, TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Top,
+			TextWrapped = true, RichText = false, ZIndex = 1,
+		}, hackerMatrix)
+		lbl.Text = randGlyphBlock(80)
+		cols[i] = { lbl = lbl, speed = 0.35 + math.random() * 0.45, flip = math.random() }
+	end
+	local matrixConn
+	local function matrixStart()
+		if matrixConn then return end
+		matrixConn = RunService.Heartbeat:Connect(function(dt)
+			for _, c in ipairs(cols) do
+				local p = c.lbl.Position
+				local newY = p.Y.Scale + dt * c.speed
+				if newY > 1.4 then newY = -1.4 c.lbl.Text = randGlyphBlock(80) end -- re-roll glyphs each loop: that's the "live code" flicker
+				c.lbl.Position = UDim2.new(p.X.Scale, p.X.Offset, newY, p.Y.Offset)
+				c.flip = c.flip + dt
+				if c.flip > 1.2 then c.flip = 0 c.lbl.Text = randGlyphBlock(80) end -- also re-roll mid-fall so columns feel alive, not just looping
+			end
+		end)
+	end
+	local function matrixStop() if matrixConn then matrixConn:Disconnect() matrixConn = nil end end
+	onTheme(function()
+		local on = cfg.theme == "Hacker"
+		hackerMatrix.Visible = on
+		if on then matrixStart() else matrixStop() end
+	end, hackerMatrix)
+end
+
 -- winHolder fills the screen; its UIScale is compensated by the size so layout works in "virtual pixels"
 local winHolder = mk("Frame", {
 	Name = "Window", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
@@ -7541,13 +7596,24 @@ end
 function Server.rejoin()
 	queueRelaunchOrHint()
 	toast("info", "Rejoin", "Reconnecting", { silent = true })
+	-- Private / reserved servers don't rejoin off a bare JobId the way a public
+	-- server does -- they need the reserved access code, or TeleportToPlaceInstance
+	-- silently drops you into a different public server instead of back into this one.
+	local privateCode = (game.PrivateServerId ~= "" and game.PrivateServerId) or nil
 	local ok, err = pcall(function()
-		if #Players:GetPlayers() <= 1 then
+		if privateCode then
+			TeleportService:TeleportToPrivateServer(game.PlaceId, privateCode, { LP })
+		elseif #Players:GetPlayers() <= 1 then
 			TeleportService:Teleport(game.PlaceId, LP)
 		else
 			TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP)
 		end
 	end)
+	if not ok and privateCode then
+		-- fallback: some private servers reject TeleportToPrivateServer from inside
+		-- themselves (code already "spent") -- JobId re-join still works for those.
+		ok, err = pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP) end)
+	end
 	if not ok then toast("err", "Rejoin failed", short(err, 60)) end
 end
 -- Server hop: reads Roblox's public server list and only joins a server with EXACTLY HOP_TARGET players (never lower, never higher).
@@ -7807,6 +7873,7 @@ UI.mount(colR, "server", 160, function(w)
 		local ok, p = pcall(function() return LP:GetNetworkPing() * 1000 end)
 		sPing.Text = ok and string.format("%dms", p) or "n/a"
 		sUp.Text = fmtDuration(workspace.DistributedGameTime)
+		b2.Text = hopState.busy and "Cancel search" or "Server hop"
 	end
 end, { order = 20 })
 
@@ -7980,6 +8047,11 @@ label(card2, "Player", 14, "muted", { Font = Enum.Font.GothamBold, Position = UD
 CU.img = mk("ImageLabel", { Size = UDim2.fromOffset(92, 92), Position = UDim2.fromOffset(14, 52), BorderSizePixel = 0, ZIndex = 6 }, card2)
 themed(CU.img, { BackgroundColor3 = "bg" })
 round(CU.img, 16)
+-- active-feature highlight: ONE consistent ring, lit accent-colored the instant ANY
+-- feature (loopfling, annoy, spectate, sync...) is active on this player -- same
+-- highlight regardless of which feature it is, driven centrally from paintCard().
+CU.activeRing = mk("UIStroke", { Thickness = 2, Transparency = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, CU.img)
+themed(CU.activeRing, { Color = "accent" })
 CU.name = label(card2, "", 18, "text", { Font = Enum.Font.GothamBold, Position = UDim2.fromOffset(116, 52), Size = UDim2.new(1, -128, 0, 24), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 6 })
 CU.user = label(card2, "", 12, "muted", { Position = UDim2.fromOffset(116, 77), Size = UDim2.new(1, -128, 0, 16), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 6 })
 CU.friend = mk("TextLabel", { Size = UDim2.fromOffset(78, 18), Position = UDim2.fromOffset(116, 97), Text = "your friend", Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Visible = false, ZIndex = 6 }, card2)
@@ -8036,6 +8108,26 @@ local function paintCard()
 	local lfOn = (X and X.loopfling_state and select(2, X.loopfling_state()) == plr) or false
 	paint("loopfling", lfOn, lfOn and "On" or "Fling them on loop")
 	paint("teleport", false, "Warp to them")
+	-- single source of truth for the active-highlight ring: true the moment ANY
+	-- feature above is on for this player, same look no matter which feature it is.
+	local anyActive = s.spec or (AV.syncTarget() == plr) or annoyingThis or lfOn
+	CU.activeRing.Color = th.accent
+	CU.activeRing.Transparency = anyActive and 0 or 1
+	if anyActive then
+		CU.activeRing.Thickness = 2
+		if not CU._ringPulse then
+			CU._ringPulse = true
+			local up = true
+			task.spawn(function()
+				while CU.activeRing and CU.activeRing.Parent and (s.spec or (AV.syncTarget() == plr) or annoyingThis or lfOn) do
+					tw(CU.activeRing, 0.6, { Transparency = up and 0.45 or 0 })
+					up = not up
+					task.wait(0.6)
+				end
+				CU._ringPulse = false
+			end)
+		end
+	end
 end
 onTheme(function() paintCard() end)
 
@@ -8525,7 +8617,6 @@ local function clicktpStop() dropOwned("clicktp") end
 -- toggle registry (the switch objects get attached by the UI)
 TG.fly = { icon = "fly", title = "Fly", desc = "Glide where the camera points", start = flyStart, stop = flyStop }
 TG.noclip = { icon = "noclip", title = "Noclip", desc = "Walk straight through walls", start = noclipStart, stop = noclipStop }
-TG.esp = { icon = "eye", title = "ESP", desc = "Outline every other player", start = function() Feat.setESPAll(true) end, stop = function() Feat.setESPAll(false) end }
 TG.float = { icon = "float", title = "Float", desc = "Hover in place, up / down buttons", start = floatStart, stop = floatStop }
 TG.infjump = { icon = "jump", title = "Infinite Jump", desc = "Jump again in midair", start = infjumpStart, stop = infjumpStop }
 TG.fullbright = { icon = "sun", title = "Fullbright", desc = "Light up the whole map", start = fullbrightStart, stop = fullbrightStop }
@@ -8852,6 +8943,12 @@ do
 	label(pill, "Reset", 12, "text", { Font = Enum.Font.GothamBold, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -34, 1, 0), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 7 })
 	pill.Activated:Connect(function()
 		haptic(0.3)
+		-- a quick, smooth squash-and-settle so the reset reads as premium, not a flat click
+		local home = pill.Size
+		tw(pill, 0.08, { Size = home - UDim2.fromOffset(6, 3) }, Enum.EasingStyle.Quad)
+		task.delay(0.08, function()
+			if pill.Parent then tw(pill, 0.18, { Size = home }, Enum.EasingStyle.Back) end
+		end)
 		Cmd.resetSpeed()
 		Cmd.resetJump()
 		Cmd.resetFov()
@@ -9322,7 +9419,7 @@ end
 		GXRow(w, 174, "wave", "Walk Fling", "Fling players you walk into", false, function(v) if X then if v then X.start_walkfling() else X.stop_walkfling() end end end)
 	end, { order = 20 })
 
-	UI.mount(UI.homeL, "extras", 280, function(w)
+	UI.mount(UI.homeL, "extras", 236, function(w)
 		UI.header(w, "Extras", "grid")
 		GXRow(w, 36, "shield", "Anti House Ban", "House bans can't touch you", false, function(v) if X then X.anti_house_ban(v) end end)
 		GXRow(w, 82, "rainbow", "Rainbow Vehicle", "Cycle colors on your car", (X and X.RGB_Vehicle_state and X.RGB_Vehicle_state()) or false, function(v) if X then X.RGB_Vehicle(v) end end)
@@ -9330,27 +9427,7 @@ end
 		GXBtn(w, 178, "Bring Vehicle To Me", true, function() if X then X.bring_vehicle_to_me() end end)
 	end, { order = 30 })
 
-	-- Spawnfire: premium-gated. Checks the account's real Roblox Premium status client-side
-	-- (LocalPlayer.MembershipType) -- no spoofed/fake premium flag, no backend changes.
-	UI.mount(UI.homeL, "spawnfire", 168, function(w)
-		UI.header(w, "Spawnfire", "bolt")
-		local hasPrem = X and X.has_real_premium and X.has_real_premium() or false
-		local badge = mk("TextLabel", {
-			Text = hasPrem and "PREMIUM UNLOCKED" or "PREMIUM REQUIRED", Font = Enum.Font.GothamBold, TextSize = 11,
-			TextColor3 = Color3.new(1, 1, 1), BackgroundColor3 = hasPrem and Color3.fromRGB(40, 180, 110) or Color3.fromRGB(180, 70, 70),
-			Size = UDim2.new(1, -28, 0, 22), Position = UDim2.fromOffset(14, 36), BorderSizePixel = 0,
-		}, w)
-		round(badge, 8)
-		label(w, hasPrem and "Spams fire requests while active." or "Requires Roblox Premium membership in this game.", 11, "muted", { Position = UDim2.fromOffset(14, 64), Size = UDim2.new(1, -28, 0, 32), TextWrapped = true })
-		local btn = GXBtn(w, 100, hasPrem and "Enable Spawnfire" or "Premium Required", not hasPrem, function()
-			if not X then return end
-			if not hasPrem then
-				toast("err", "Spawnfire", "You need Roblox Premium to use this.", { duration = 4 })
-				return
-			end
-			local newState = X.toggle_spawnfire(nil, true)
-		end)
-	end, { order = 40 })
+	-- Spawnfire card removed from Home -- feature retired per request.
 
 end
 
@@ -9420,12 +9497,9 @@ UI.mountTroll = function()
 		GXRow(w, 128, "rainbow", "RGB Street Lights", "Cycle the street lights", false, function(v) if X then X.toggle_rgb_streetlights(v) end end)
 	end, { order = 20 })
 
-	UI.mount(colR, "gxesp", 92, function(w)
-		UI.header(w, "ESP", "eye")
-		GXRow(w, 36, "eye", "ESP", "Red outline on every player", false, function(v) if X then X.toggle_esp(v) end end)
-	end, { order = 30 })
-
-	-- (Teleport moved onto the player card itself -- see UI.openPlayerCard.)
+	-- ESP card removed from the hub entirely -- was a duplicate surface (its own
+	-- header + row) and not wanted any more. (Teleport moved onto the player
+	-- card itself -- see UI.openPlayerCard.)
 
 	-- Two-Tone Car: final card in the Feature tab, per spec.
 	UI.mount(colR, "gxtwotone", 180, function(w)
@@ -9435,30 +9509,53 @@ UI.mountTroll = function()
 		local function swatch(i, x)
 			local f = mk("Frame", { Size = UDim2.fromOffset(40, 22), Position = UDim2.fromOffset(x, 0), BorderSizePixel = 0 }, preview)
 			round(f, 6)
+			local st = mk("UIStroke", { Thickness = 1, Transparency = 0.35 }, f)
+			themed(st, { Color = "stroke" })
 			return f
 		end
 		local sw1, sw2 = swatch(1, 0), swatch(2, 48)
 		local COLORS_REF = X and X.COLORS or {}
-		local function repaint()
-			if COLORS_REF[c1Idx] then sw1.BackgroundColor3 = COLORS_REF[c1Idx] end
-			if COLORS_REF[c2Idx] then sw2.BackgroundColor3 = COLORS_REF[c2Idx] end
+		local function repaint(which)
+			-- a quick cross-fade on the swatch that changed, not an instant hard-cut colour swap
+			local function fadeTo(f, c)
+				if not c then return end
+				tw(f, 0.18, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quad)
+				task.delay(0.09, function()
+					if f.Parent then
+						f.BackgroundColor3 = c
+						tw(f, 0.18, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quad)
+					end
+				end)
+			end
+			if which == 1 or which == nil then fadeTo(sw1, COLORS_REF[c1Idx]) end
+			if which == 2 or which == nil then fadeTo(sw2, COLORS_REF[c2Idx]) end
 		end
-		repaint()
+		if COLORS_REF[c1Idx] then sw1.BackgroundColor3 = COLORS_REF[c1Idx] end
+		if COLORS_REF[c2Idx] then sw2.BackgroundColor3 = COLORS_REF[c2Idx] end
 		local b1 = button(w, "Color 1", false, UDim2.new(0.5, -18, 0, 36), function()
 			c1Idx = (c1Idx % math.max(#COLORS_REF, 1)) + 1
-			repaint()
+			repaint(1)
 		end)
 		b1.Position = UDim2.fromOffset(14, 68)
 		local b2 = button(w, "Color 2", false, UDim2.new(0.5, -18, 0, 36), function()
 			c2Idx = (c2Idx % math.max(#COLORS_REF, 1)) + 1
-			repaint()
+			repaint(2)
 		end)
 		b2.Position = UDim2.new(0.5, 4, 0, 68)
-		GXBtn(w, 112, "Start / Stop Two-Tone", true, function()
+		local goBtn
+		local function goLabel()
+			local running = X and X.two_tone_state and X.two_tone_state()
+			goBtn.Text = running and "Stop Two-Tone" or "Start Two-Tone"
+		end
+		goBtn = GXBtn(w, 112, "Start / Stop Two-Tone", true, function()
 			if not X then return end
-			if X.two_tone_state and X.two_tone_state() then X.two_tone_car(false) return end
-			X.two_tone_car(true, COLORS_REF[c1Idx], COLORS_REF[c2Idx])
+			-- a soft press pulse so toggling reads as smooth/premium, not a flat click
+			tw(goBtn, 0.07, { Size = goBtn.Size - UDim2.fromOffset(6, 3) }, Enum.EasingStyle.Quad)
+			task.delay(0.07, function() if goBtn.Parent then tw(goBtn, 0.16, { Size = UDim2.new(1, -28, 0, 44) }, Enum.EasingStyle.Back) end end)
+			if X.two_tone_state and X.two_tone_state() then X.two_tone_car(false) else X.two_tone_car(true, COLORS_REF[c1Idx], COLORS_REF[c2Idx]) end
+			task.delay(0.05, goLabel)
 		end)
+		goLabel()
 	end, { order = 40 })
 end
 xpcall(UI.mountTroll, function(e) pcall(toast, "err", "Features tab", short(e, 70)) end)
