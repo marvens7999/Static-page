@@ -8571,6 +8571,7 @@ local function clicktpStop() dropOwned("clicktp") end
 TG.fly = { icon = "fly", title = "Fly", desc = "Glide where the camera points", start = flyStart, stop = flyStop }
 TG.noclip = { icon = "noclip", title = "Noclip", desc = "Walk straight through walls", start = noclipStart, stop = noclipStop }
 TG.float = { icon = "float", title = "Float", desc = "Hover in place, up / down buttons", start = floatStart, stop = floatStop }
+TG.esp = { icon = "eye", title = "ESP", desc = "Outline every other player", start = function() Feat.setESPAll(true) end, stop = function() Feat.setESPAll(false) end }
 TG.infjump = { icon = "jump", title = "Infinite Jump", desc = "Jump again in midair", start = infjumpStart, stop = infjumpStop }
 TG.fullbright = { icon = "sun", title = "Fullbright", desc = "Light up the whole map", start = fullbrightStart, stop = fullbrightStop }
 local function antisitStart()
